@@ -67,7 +67,7 @@
 
 检测到更高版本时，弹窗显示本仓库的发布说明。点「取消」不会下载插件，稍后可在设置中点「查看更新」。点「下载并替换」后，插件按发布记录校验文件大小和 SHA-256，调用 LiveContainer 签名，备份当前文件后原子替换。自动签名失败或不可用时仍会替换为校验通过的新版文件。**请先在 LiveContainer 的 Add-ons（旧版为「模块」）中点击 Sign，签名成功后再重启 LiveContainer 和多任务应用。**
 
-自动替换需要可写的 `Tweaks/UIAddOns` 或 `Tweaks` 安装目录。下载、校验、备份或替换失败时保留原文件，可打开发布页手动安装。上一版备份位于宿主容器的 `Library/Application Support/LCAdvancedBackground/previous.dylib`。
+自动替换需要可写的 `Tweaks/UIAddOns` 或 `Tweaks` 安装目录。下载、校验、备份或替换失败时保留原文件，可打开发布页手动安装。
 
 ## 救回
 
