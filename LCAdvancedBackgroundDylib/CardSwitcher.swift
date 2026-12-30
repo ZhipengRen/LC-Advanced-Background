@@ -17,9 +17,7 @@ enum L10n {
         Locale.preferredLanguages.first?
             .hasPrefix("zh") ?? false
     }
-    static var minimize: String { isChinese ? "收起" : "Minimize" }
     static var clear: String { isChinese ? "清理" : "Clear" }
-    static var back: String { isChinese ? "返回" : "Back" }
     static var clearAllTitle: String {
         isChinese ? "清理全部应用？" : "Close all apps?"
     }
@@ -55,9 +53,8 @@ enum L10n {
 
 
 // LC高级后台 — iOS-style card switcher for running multitask
-// windows. Tap a card to switch, swipe it up (or tap ✕) to close
-// that app, bottom glass bar for minimize-all / clear-all.
-
+// windows. Tap a card to switch, swipe up to close it,
+// or tap outside the cards to return to LiveContainer.
 final class CardSwitcher: NSObject, UIScrollViewDelegate,
                           UIGestureRecognizerDelegate {
     static let shared = CardSwitcher()
@@ -69,6 +66,7 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
     private var scrollView: UIScrollView?
     private var headerIcon: UIImageView?
     private var headerLabel: UILabel?
+    private var previews: [String: UIImage] = [:]
     private var cards: [SwitcherCardView] = []
     private var entries: [RunningAppEntry] = []
 
@@ -97,10 +95,9 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
         rootViewController = viewController
         self.window = window
 
-        // Fresh thumbnail of the topmost visible app only,
-        // captured at the tap instant; cards first show the
-        // cached slot, then refresh in place when the new
-        // capture lands. All minimized: no capture, old images.
+        // Only request a full-screen capture. Windowed frames
+        // have the wrong aspect ratio for the card.
+        let live = RunningApps.shared.liveEntries()
         func zOrder(_ entry: RunningAppEntry) -> Int {
             guard let view = entry.view, !view.isHidden,
                   view.alpha > 0.01, view.window != nil
@@ -108,25 +105,46 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
             return view.superview?.subviews
                 .firstIndex(of: view) ?? -1
         }
-        if let front = RunningApps.shared.liveEntries()
-            .filter({ e in
-                e.view.map { !$0.isHidden && Self.isMaximized($0) }
-                    ?? false
-            })
-            .max(by: { zOrder($0) < zOrder($1) }),
-           zOrder(front) >= 0 {
-            // Windowed captures are cropped to the window
-            // aspect and would spoil the card; keep the last
-            // full-screen thumbnail instead.
-            ThumbnailStore.requestCapture(uuid: front.uuid)
+        let visible = live.filter { zOrder($0) >= 0 }
+        let frontID = visible.filter {
+            $0.view.map(Self.isMaximized) == true
+        }.max { zOrder($0) < zOrder($1) }?.uuid
+        // LC can restore an existing window without registering it again.
+        // Sync recency before rebuilding cards, even for window-only restores.
+        if let activeID = frontID ?? visible.max(by: {
+            zOrder($0) < zOrder($1)
+        })?.uuid {
+            RunningApps.shared.promote(uuid: activeID)
+        }
+        let requestedAt = Date()
+        if let frontID {
+            ThumbnailStore.requestCapture(uuid: frontID)
         }
         buildUI(in: viewController.view)
-        rebuildCards()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-            [weak self] in
-            guard let self, self.isOpen else { return }
-            self.cards.forEach { $0.reloadThumbnail() }
+
+        // Freeze one set of previews for this presentation, including
+        // card rebuilds. Decode background cards while the guest draws.
+        let ids = live.map { $0.uuid }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var images: [String: UIImage] = [:]
+            for id in ids where id != frontID {
+                images[id] = ThumbnailStore.image(uuid: id)
+            }
+            if let frontID {
+                images[frontID] = ThumbnailStore.image(
+                    uuid: frontID, requestedAt: requestedAt)
+            }
+            DispatchQueue.main.async { [images] in
+                guard self.isOpen, self.window === window else { return }
+                self.previews = images
+                self.present(window, viewController, frontID: frontID)
+            }
         }
+    }
+
+    private func present(_ window: UIWindow, _ viewController: UIViewController,
+                         frontID: String?) {
+        rebuildCards()
         window.isHidden = false
         // Layout with real bounds, then apply the scroll-effect
         // scales before the first frame: rebuildCards ran
@@ -159,17 +177,10 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
                     card.transform = base
                 }
             }
-            if let front = RunningApps.shared.liveEntries()
-                .first(where: {
-                    $0.view.map {
-                        !$0.isHidden && Self.isMaximized($0)
-                    } ?? false
-                }),
-               let card = cards.first(where: {
-                   $0.entryUUID == front.uuid
-               }),
-               let hero = card.innerView.snapshotView(
-                   afterScreenUpdates: false) {
+            if let frontID, let image = previews[frontID],
+               let card = cards.first(where: { $0.entryUUID == frontID }) {
+                let hero = UIImageView(image: image)
+                hero.contentMode = .scaleAspectFill
                 let target = card.innerView.convert(
                     card.innerView.bounds,
                     to: viewController.view)
@@ -202,6 +213,7 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
             window.isHidden = true
             if self.window === window {
                 self.window = nil
+                self.previews.removeAll()
                 self.cards = []
                 self.entries = []
                 self.scrollView = nil
@@ -257,42 +269,35 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
         scrollTap.delegate = self
         scrollView.addGestureRecognizer(scrollTap)
 
-        // Bottom actions: three independent liquid-glass buttons
-        // (minimize / clear / collapse), thumb reach.
-        let actions: [(String, String, UIColor, Selector)] = [
-            ("chevron.down", L10n.minimize, .systemBlue,
-             #selector(minimizeAllTapped)),
-            ("trash", L10n.clear, .systemRed,
-             #selector(clearAllTapped)),
-            ("arrow.uturn.backward", L10n.back, .systemGreen,
-             #selector(backgroundTapped)),
-        ]
-        for (index, action) in actions.enumerated() {
-            let button = UIButton(type: .system)
-            button.tag = 200 + index
-            var config: UIButton.Configuration
-            if #available(iOS 26.0, *) { config = .glass() }
-            else { config = .gray() }
-            config.cornerStyle = .capsule
-            config.image = UIImage(systemName: action.0)?
-                .withTintColor(action.2,
-                               renderingMode: .alwaysOriginal)
-            config.title = action.1
-            config.imagePlacement = .top
-            config.imagePadding = 2
-            config.baseForegroundColor = action.2
-            config.titleTextAttributesTransformer =
-                UIConfigurationTextAttributesTransformer { attributes in
-                    var attributes = attributes
-                    attributes.font = .systemFont(
-                        ofSize: 11, weight: .medium)
-                    return attributes
-                }
-            button.configuration = config
-            button.addTarget(self, action: action.3,
-                             for: .touchUpInside)
-            root.addSubview(button)
-        }
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) { config = .glass() }
+        else { config = .gray() }
+        config.cornerStyle = .capsule
+        config.image = UIImage(systemName: "trash")?
+            .withTintColor(.systemRed, renderingMode: .alwaysOriginal)
+        config.title = L10n.clear
+        config.imagePlacement = .top
+        config.imagePadding = 2
+        config.baseForegroundColor = .systemRed
+        config.titleTextAttributesTransformer =
+            UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = .systemFont(ofSize: 11, weight: .medium)
+                return attributes
+            }
+        let clearButton = UIButton(configuration: config)
+        clearButton.tintColor = .systemRed
+        clearButton.addTarget(self, action: #selector(clearAllTapped),
+                              for: .touchUpInside)
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(clearButton)
+        NSLayoutConstraint.activate([
+            clearButton.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            clearButton.bottomAnchor.constraint(
+                equalTo: root.safeAreaLayoutGuide.bottomAnchor, constant: -14),
+            clearButton.widthAnchor.constraint(equalToConstant: 88),
+            clearButton.heightAnchor.constraint(equalToConstant: 56)
+        ])
     }
 
     private func rebuildCards() {
@@ -303,7 +308,7 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
         // Thumbnails come from guest captures; the card falls
         // back to a host scene snapshot, then the app icon.
         cards = entries.map { entry in
-            let card = SwitcherCardView(entry: entry)
+            let card = SwitcherCardView(entry: entry, preview: previews[entry.uuid])
             card.onHold = { [weak self] in
                 self?.toggleWindowMode(entry)
             }
@@ -344,8 +349,7 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
 
 
     private func layout(bounds: CGRect) {
-        guard let root = rootViewController?.view,
-              let scrollView else { return }
+        guard let scrollView else { return }
         let size = cardSize
         // Stacked like the iOS switcher: cards overlap, the
         // centered one sits exactly in the middle on top.
@@ -380,19 +384,6 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
         headerLabel?.frame = CGRect(
             x: (bounds.width - headerWidth) / 2 + 38, y: headerY,
             width: labelWidth, height: 28)
-
-        let buttonWidth: CGFloat = 88
-        let buttonHeight: CGFloat = 56
-        let gap: CGFloat = 14
-        let totalWidth = buttonWidth * 3 + gap * 2
-        let barY = bounds.height - root.safeAreaInsets.bottom
-            - buttonHeight - 14
-        for index in 0..<3 {
-            let x = (bounds.width - totalWidth) / 2
-                + CGFloat(index) * (buttonWidth + gap)
-            root.viewWithTag(200 + index)?.frame = CGRect(
-                x: x, y: barY, width: buttonWidth, height: buttonHeight)
-        }
     }
 
     // MARK: - Scroll effects (iOS switcher feel)
@@ -455,6 +446,25 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
     // MARK: - Actions
 
     @objc private func backgroundTapped() {
+        guard isOpen else { return }
+        Self.pinnedFrontUUID = nil
+        let visible = RunningApps.shared.liveEntries()
+            .compactMap { $0.view }
+            .filter { !$0.isHidden }
+        UIView.performWithoutAnimation {
+            let minimize = NSSelectorFromString("minimizeAllWindowsWithExcept:")
+            if let manager, manager.responds(to: minimize) {
+                _ = manager.perform(minimize, with: nil)
+            }
+            // Reveal LC before fading the switcher. Also works on
+            // hosts without the minimize-all selector.
+            for view in visible {
+                view.layer.removeAllAnimations()
+                view.isHidden = true
+                view.transform = .identity
+                view.alpha = 1
+            }
+        }
         dismiss()
     }
 
@@ -1200,28 +1210,6 @@ final class CardSwitcher: NSObject, UIScrollViewDelegate,
         })
         rootViewController?.present(alert, animated: true)
     }
-
-    @objc private func minimizeAllTapped() {
-        if let manager {
-            let selector = NSSelectorFromString(
-                "minimizeAllWindowsWithExcept:")
-            if manager.responds(to: selector) {
-                UIView.performWithoutAnimation {
-                    _ = manager.perform(selector, with: nil)
-                }
-                // Strip the upstream shrink/fade so windows
-                // vanish instantly instead of animating out.
-                for entry in RunningApps.shared.liveEntries() {
-                    guard let view = entry.view else { continue }
-                    view.layer.removeAllAnimations()
-                    view.transform = .identity
-                    view.alpha = 1
-                    view.isHidden = true
-                }
-            }
-        }
-        dismiss()
-    }
 }
 
 private final class SwitcherViewController: UIViewController {
@@ -1273,7 +1261,7 @@ final class SwitcherCardView: UIView, UIGestureRecognizerDelegate {
     private var snapshot: UIView?
     private let gradientLayer = CAGradientLayer()
 
-    init(entry: RunningAppEntry) {
+    init(entry: RunningAppEntry, preview: UIImage?) {
         self.entry = entry
         super.init(frame: .zero)
         innerView.layer.cornerRadius = 28
@@ -1317,13 +1305,13 @@ final class SwitcherCardView: UIView, UIGestureRecognizerDelegate {
         nameLabel.textAlignment = .center
         innerView.addSubview(nameLabel)
 
-        faceImageView.isHidden = true
-        iconView.image = AppIconLoader.icon(appName: entry.name)
+        faceImageView.image = preview
+        faceImageView.isHidden = preview == nil
+        iconView.isHidden = preview != nil
+        nameLabel.isHidden = preview != nil
 
-
-        // Host preview fallback: snapshotView may carry the
-        // remote scene; minimized windows reuse the last frame.
-        if faceImageView.isHidden {
+        if preview == nil {
+            iconView.image = AppIconLoader.icon(appName: entry.name)
             if let v = entry.view, !v.isHidden,
                CardSwitcher.isMaximized(v),
                let c = CardSwitcher.controller(of: v),
@@ -1342,7 +1330,6 @@ final class SwitcherCardView: UIView, UIGestureRecognizerDelegate {
             }
         }
 
-        reloadThumbnail()
         addGestureRecognizer(UITapGestureRecognizer(
             target: self, action: #selector(cardTapped)))
         let pan = UIPanGestureRecognizer(
@@ -1355,33 +1342,6 @@ final class SwitcherCardView: UIView, UIGestureRecognizerDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    func reloadThumbnail() {
-        let uuid = entry.uuid
-        DispatchQueue.global(qos: .userInitiated).async {
-            [weak self] in
-            guard let raw = ThumbnailStore.image(uuid: uuid)
-            else { return }
-            let image = raw.preparingForDisplay() ?? raw
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.faceImageView.image = image
-                if let cg = image.cgImage {
-/* diagnostics
-                    CardSwitcher.lastThumbPixels =
-                        "\(cg.width)x\(cg.height)"
-                        + (ThumbnailStore.captureInfo(uuid: uuid)
-                            .map { " " + $0 } ?? " noinfo")
-                    */
-                }
-                self.faceImageView.isHidden = false
-                self.iconView.isHidden = true
-                self.nameLabel.isHidden = true
-                self.snapshot?.removeFromSuperview()
-                self.snapshot = nil
-            }
-        }
-    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

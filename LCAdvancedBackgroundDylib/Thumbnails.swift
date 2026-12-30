@@ -96,25 +96,45 @@ enum ThumbnailStore {
         return candidates
     }
 
-    static func image(uuid: String) -> UIImage? {
-        // New "-v2" slot first across every directory, so a
-        // stale low-res file in an earlier directory cannot
-        // shadow a fresh capture saved elsewhere; the old
-        // slot remains a fallback for apps not yet recaptured.
-        for suffix in ["-v2", ""] {
-            for directory in candidateDirectories(uuid: uuid) {
-                for name in [uuid.uppercased(),
-                             uuid.lowercased()] {
-                    let url = directory.appendingPathComponent(
-                        "\(name)\(suffix).jpg")
-                    if let data = try? Data(contentsOf: url),
-                       let image = UIImage(data: data) {
-                        return image
-                    }
+    // Called off the main thread. A guest publishes the JPEG by
+    // atomic rename, so a fresh modification date marks a complete frame.
+    static func image(uuid: String, requestedAt: Date? = nil) -> UIImage? {
+        let directories = candidateDirectories(uuid: uuid)
+        func files(_ suffix: String) -> [URL] {
+            directories.flatMap { directory in
+                [uuid.uppercased(), uuid.lowercased()].map {
+                    directory.appendingPathComponent("\($0)\(suffix).jpg")
                 }
             }
         }
+        let current = files("-v2")
+        if let requestedAt {
+            let deadline = requestedAt.addingTimeInterval(0.35)
+            repeat {
+                for url in current {
+                    // Read attributes again after each atomic replacement.
+                    guard let attributes = try? FileManager.default
+                        .attributesOfItem(atPath: url.path),
+                        let date = attributes[.modificationDate] as? Date,
+                        date >= requestedAt else { continue }
+                    if let image = decode(url) { return image }
+                }
+                let remaining = deadline.timeIntervalSinceNow
+                if remaining <= 0 { break }
+                Thread.sleep(forTimeInterval: min(0.016, remaining))
+            } while true
+        }
+        // Older or suspended guests may not respond.
+        for url in current + files("") {
+            if let image = decode(url) { return image }
+        }
         return nil
+    }
+
+    private static func decode(_ url: URL) -> UIImage? {
+        guard let data = try? Data(contentsOf: url),
+              let image = UIImage(data: data) else { return nil }
+        return image.preparingForDisplay() ?? image
     }
 
     /// Diagnostic line the guest writes beside each capture.
@@ -292,7 +312,7 @@ final class ThumbnailCapture: NSObject {
                 guard let observer else { return }
                 let capture = Unmanaged<ThumbnailCapture>
                     .fromOpaque(observer).takeUnretainedValue()
-                DispatchQueue.main.async { capture.capture() }
+                DispatchQueue.main.async { capture.capture(onDemand: true) }
             },
             "\(ThumbnailStore.captureNotification)"
                 + ".\(uuid.uppercased())" as CFString,
@@ -327,7 +347,7 @@ final class ThumbnailCapture: NSObject {
         capture()
     }
 
-    func capture() {
+    func capture(onDemand: Bool = false) {
         // Only the frontmost guest refreshes, once, when the
         // switcher is entered. Background guests keep their
         // previous thumbnail until they are returned to.
@@ -341,7 +361,7 @@ final class ThumbnailCapture: NSObject {
 
         // willResignActive + willDeactivate (and a strip tap
         // right before them) describe one exit; capture once.
-        if let last = lastCaptureAt,
+        if !onDemand, let last = lastCaptureAt,
            Date().timeIntervalSince(last) < 1.5 { return }
 
         // Only full-screen captures: a windowed-mode frame has
