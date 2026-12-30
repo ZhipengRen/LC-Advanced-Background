@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Local sanity checks for the LCEdgeDock project.
 
-There is no local Xcode here; compilation is verified by CI only.
+Run independently of Xcode before building.
 This catches missing files and obvious inconsistencies before push.
 """
 import pathlib
 import re
 import sys
+import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 errors = []
@@ -14,8 +15,22 @@ errors = []
 required = [
     "project.yml",
     "README.md",
+    "Vendor/ImmortalizerJailed/LICENSE",
+    "Vendor/ImmortalizerJailed/NOTICE.md",
+    "Vendor/ImmortalizerJailed/main.m",
+    "Vendor/ImmortalizerJailed/tools/compile-translations.py",
     "docs/DESIGN.md",
     "LCAdvancedBackgroundDylib/Bootstrap.m",
+    "LCAdvancedBackgroundDylib/GuestBridge.h",
+    "LCAdvancedBackgroundDylib/InlineDiagnostics.swift",
+    "LCAdvancedBackgroundDylib/GlobalUpdateControls.swift",
+    "LCAdvancedBackgroundDylib/PluginRelease.swift",
+    "LCAdvancedBackgroundDylib/PluginUpdater.swift",
+    "LCAdvancedBackgroundDylib/KeepAliveControls.swift",
+    "LCAdvancedBackgroundDylib/KeepAlivePreference.swift",
+    "Vendor/ImmortalizerJailed/State/IMState.m",
+    "Vendor/ImmortalizerJailed/UI/IMControlSheetViewController.m",
+    "Vendor/ImmortalizerJailed/Support/IMUpdateChecker.m",
     "LCAdvancedBackgroundDylib/AdvancedBackground.swift",
     "LCAdvancedBackgroundDylib/CardSwitcher.swift",
     "LCAdvancedBackgroundDylib/FloatingOrb.swift",
@@ -28,6 +43,9 @@ for rel in required:
 
 project = (ROOT / "project.yml").read_text(encoding="utf-8")
 for needle in ["LCAdvancedBackgroundDylib", "library.dynamic",
+               "Vendor/ImmortalizerJailed/tools/compile-translations.py",
+               "IMTranslations.inc",
+               "LCAB_VERSION=$(MARKETING_VERSION)",
                "PRODUCT_NAME: LCAdvancedBackground",
                "PRODUCT_MODULE_NAME: LCAdvancedBackgroundDylib"]:
     if needle not in project:
@@ -41,6 +59,20 @@ if "didConnectNotification" in swift:
 for needle in ["LCEdgeDockStart", "LP_HOME_PATH", "LC_HOME_PATH"]:
     if needle not in swift:
         errors.append(f"AdvancedBackground.swift missing: {needle}")
+
+vendor = ROOT / "Vendor/ImmortalizerJailed"
+entry = vendor / "main.m"
+if entry.is_file():
+    source = entry.read_text(encoding="utf-8")
+    if "IMOrbWindow" in source or (vendor / "UI/IMOrbWindow.m").exists():
+        errors.append("Standalone keep-alive orb must remain removed")
+    if "constructor" in source or "void LCStartImmortalizer(void)" not in source:
+        errors.append("Immortalizer must start explicitly in a guest")
+    if 'env["LP_HOME_PATH"]' not in swift or 'LCStartImmortalizer()' not in swift:
+        errors.append("Missing LiveProcess guest startup")
+compiler = vendor / "tools/compile-translations.py"
+if compiler.is_file() and subprocess.run([sys.executable, str(compiler)]).returncode:
+    errors.append("Immortalizer translation validation failed")
 
 # Brace balance per Swift file (strings/comments stripped naively):
 # an extra closing brace once slipped through to CI undetected.
@@ -73,4 +105,4 @@ if errors:
     for error in errors:
         print(f"ERROR: {error}")
     sys.exit(1)
-print("validate: OK (compilation still unverified until CI passes)")
+print("validate: OK (source checks only)")

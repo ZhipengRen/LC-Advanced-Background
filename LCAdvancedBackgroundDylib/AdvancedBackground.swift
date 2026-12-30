@@ -22,8 +22,7 @@ import UIKit
 //   * hook `removeRunningApp:` to unregister closed windows;
 //   * hook `appSceneVCAppDidExit:` to skip the CurlUp exit
 //     animation for manual closes.
-// Multitask guests only capture thumbnails; classic guests
-// return immediately.
+// Multitask guests also run the optional Immortalizer controls.
 
 @_silgen_name("LCEdgeDockSelfPath")
 private func lcEdgeDockSelfPath() -> UnsafePointer<CChar>?
@@ -100,12 +99,12 @@ public func lcEdgeDockStart() {
         let selfPath = lcEdgeDockSelfPath()
             .map { String(cString: $0) } ?? ""
         if isGuest {
-            // Multitask guest: snapshot our own window for the
-            // host-side card switcher, nothing else. Guests
-            // only load Tweaks/global, never UIAddOns, so this
-            // runs from the mirrored copy.
+            // Only LiveProcess guests should install lifecycle and audio hooks.
+            if let path = env["LP_HOME_PATH"], !path.isEmpty {
+                LCStartImmortalizer()
+                KeepAliveControls.listenInGuest(home: home)
+            }
             ThumbnailCapture.shared.start()
-            SwipeUpGuest.install()
         } else if selfPath.contains("/Tweaks/global/") {
             // Mirrored copy loaded into the host as a global
             // tweak: stay inert. The UIAddOns copy is the host
@@ -115,6 +114,8 @@ public func lcEdgeDockStart() {
         } else {
             mirrorToGlobalTweaks(selfPath: selfPath)
             EdgeDockAutoCollapse.shared.start()
+            PluginUpdater.shared.start(path: selfPath)
+            GlobalUpdateControls.startChecks()
         }
     }
 }
@@ -206,7 +207,6 @@ final class EdgeDockAutoCollapse: NSObject {
         BarHook.install()
         SnapHook.install()
         FloatingOrb.shared.start(manager: manager)
-        SwipeUpTest.install(manager: manager)
     }
 
     private func waitForUI() {
@@ -523,225 +523,5 @@ enum SnapHook {
         }
         method_setImplementation(
             m, imp_implementationWithBlock(block))
-    }
-}
-
-/// v0.9.1 [test] swipe-up experiment: defer the bottom system
-/// gesture while a multitask app is fullscreen, and catch the
-/// deferred edge pan to open the card switcher. Diagnostic is
-/// surfaced in the strip settings panel footer: query count,
-/// last returned edges, root controller class, last edge pan.
-enum SwipeUpTest {
-    static var diag = "swipe: not installed"
-    private static var installed = false
-    private static var queries = 0
-    private static var lastReturn = "-"
-    private static var rootClass = "-"
-    private static var lastPan = "-"
-    private static var notifies = 0
-    static let notificationName = "com.jhon.lcab.swipeup"
-
-    private static func refreshDiag() {
-        diag = "swipe q\(queries) ret=\(lastReturn) "
-            + "root=\(rootClass) pan=\(lastPan) ntf=\(notifies)"
-    }
-
-    static func noteNotify(manager: NSObject) {
-        notifies += 1
-        refreshDiag()
-        if !CardSwitcher.shared.isOpen {
-            CardSwitcher.shared.show(manager: manager)
-        }
-    }
-
-    /// Ask the system to re-query the deferral value; called on
-    /// the strip tick so fullscreen/switcher changes take effect.
-    static func refresh() {
-        guard installed,
-              let scene = UIApplication.shared.connectedScenes.first
-                as? UIWindowScene,
-              let root = scene.windows.first?.rootViewController
-        else { return }
-        rootClass = String(describing: type(of: root))
-        root.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
-        // The guest view covers the host window, so attach the
-        // edge pan to every window in the scene (new multitask
-        // windows appear over time).
-        for window in scene.windows {
-            let exists = window.gestureRecognizers?.contains {
-                $0 is UIScreenEdgePanGestureRecognizer
-                    && ($0 as? UIScreenEdgePanGestureRecognizer)?
-                        .edges == .bottom
-                    && $0.delegate === SwipeUpTarget.shared
-            } ?? false
-            if !exists {
-                let pan = UIScreenEdgePanGestureRecognizer(
-                    target: SwipeUpTarget.shared,
-                    action: #selector(SwipeUpTarget.handle(_:)))
-                pan.edges = .bottom
-                pan.delegate = SwipeUpTarget.shared
-                pan.cancelsTouchesInView = false
-                window.addGestureRecognizer(pan)
-            }
-        }
-        refreshDiag()
-    }
-
-    static func install(manager: NSObject) {
-        guard !installed else { return }
-        installed = true
-        let selector = NSSelectorFromString(
-            "preferredScreenEdgesDeferringSystemGestures")
-        // Hook the root controller's actual class (a hosting
-        // controller may override the base implementation) and
-        // the base class as fallback.
-        var classes: [AnyClass] = [UIViewController.self]
-        if let scene = UIApplication.shared.connectedScenes.first
-            as? UIWindowScene,
-           let root = scene.windows.first?.rootViewController {
-            rootClass = String(describing: type(of: root))
-            if type(of: root) !== UIViewController.self {
-                classes.append(type(of: root))
-            }
-        }
-        for cls in classes {
-            guard let method = class_getInstanceMethod(cls, selector)
-            else { continue }
-            let replacement: @convention(block)
-                (AnyObject) -> UIRectEdge = { _ in
-                queries += 1
-                let active = !RunningApps.shared.liveEntries()
-                    .isEmpty && !CardSwitcher.shared.isOpen
-                lastReturn = active ? "bottom" : "none"
-                refreshDiag()
-                return active ? .bottom : []
-            }
-            if cls === UIViewController.self {
-                method_setImplementation(
-                    method, imp_implementationWithBlock(replacement))
-            } else {
-                class_addMethod(
-                    cls, selector,
-                    imp_implementationWithBlock(replacement),
-                    method_getTypeEncoding(method))
-            }
-        }
-        SwipeUpTarget.shared.manager = manager
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(SwipeUpTarget.shared)
-                .toOpaque(),
-            { _, observer, _, _, _ in
-                guard let observer else { return }
-                let target = Unmanaged<SwipeUpTarget>
-                    .fromOpaque(observer).takeUnretainedValue()
-                DispatchQueue.main.async {
-                    if let manager = target.manager {
-                        SwipeUpTest.noteNotify(manager: manager)
-                    }
-                }
-            },
-            notificationName as CFString,
-            nil, .deliverImmediately)
-        refreshDiag()
-    }
-
-    static func notePan(state: Int) {
-        let time = DateFormatter.localizedString(
-            from: Date(), dateStyle: .none, timeStyle: .medium)
-        lastPan = "\(state)@\(time)"
-        refreshDiag()
-    }
-}
-
-final class SwipeUpTarget: NSObject, UIGestureRecognizerDelegate {
-    static let shared = SwipeUpTarget()
-    var manager: NSObject?
-    private override init() { super.init() }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool { true }
-
-    @objc func handle(_ pan: UIScreenEdgePanGestureRecognizer) {
-        SwipeUpTest.notePan(state: pan.state.rawValue)
-        if pan.state == .ended,
-           pan.translation(in: pan.view).y < -60,
-           let manager, !CardSwitcher.shared.isOpen {
-            CardSwitcher.shared.show(manager: manager)
-        }
-    }
-}
-
-
-/// Guest side of the swipe-up test: multitask guest touches go
-/// to the guest process, so the edge pan must be caught here
-/// (this copy runs from Tweaks/global) and forwarded to the
-/// host through a Darwin notification.
-enum SwipeUpGuest {
-    private static var installed = false
-
-    static func install() {
-        guard !installed else { return }
-        installed = true
-        // Window may not exist yet at load; retry briefly.
-        attach(retries: 20)
-    }
-
-    private static func attach(retries: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            let windows = UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .flatMap { $0.windows }
-            if windows.isEmpty, retries > 0 {
-                attach(retries: retries - 1)
-                return
-            }
-            for window in windows {
-                let exists = window.gestureRecognizers?.contains {
-                    $0.delegate === SwipeUpGuestTarget.shared
-                } ?? false
-                if !exists {
-                    let pan = UIScreenEdgePanGestureRecognizer(
-                        target: SwipeUpGuestTarget.shared,
-                        action: #selector(
-                            SwipeUpGuestTarget.handle(_:)))
-                    pan.edges = .bottom
-                    pan.delegate = SwipeUpGuestTarget.shared
-                    pan.cancelsTouchesInView = false
-                    window.addGestureRecognizer(pan)
-                }
-            }
-        }
-    }
-}
-
-final class SwipeUpGuestTarget: NSObject,
-    UIGestureRecognizerDelegate {
-    static let shared = SwipeUpGuestTarget()
-    private override init() { super.init() }
-
-    func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
-    ) -> Bool { true }
-
-    private var fired = false
-
-    @objc func handle(_ pan: UIScreenEdgePanGestureRecognizer) {
-        if pan.state == .began { fired = false }
-        // Fire mid-gesture: waiting for .ended lets the system
-        // spend its second-chance home gesture first on fast
-        // swipes.
-        if pan.state == .changed, !fired,
-           pan.translation(in: pan.view).y < -36 {
-            fired = true
-            CFNotificationCenterPostNotification(
-                CFNotificationCenterGetDarwinNotifyCenter(),
-                CFNotificationName(
-                    SwipeUpTest.notificationName as CFString),
-                nil, nil, true)
-        }
     }
 }

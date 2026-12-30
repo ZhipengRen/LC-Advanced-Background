@@ -10,7 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.9.7"
+    MARKETING_VERSION: "0.9.8"
 targets:
   LCAdvancedBackgroundDylib:
     type: library.dynamic
@@ -18,8 +18,27 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: LCAdvancedBackgroundDylib
+      - path: Vendor/ImmortalizerJailed
+        includes: ["**/*.m", "**/*.h", "main.m"]
+    preBuildScripts:
+      - name: Embed Immortalizer translations
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/Vendor/ImmortalizerJailed/tools/compile-translations.py" --output "$DERIVED_FILE_DIR/IMTranslations.inc"
+        inputFiles:
+          - "$(SRCROOT)/Vendor/ImmortalizerJailed"
+        outputFiles:
+          - "$(DERIVED_FILE_DIR)/IMTranslations.inc"
     settings:
       base:
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - "LCAB_VERSION=$(MARKETING_VERSION)"
+        SWIFT_OBJC_BRIDGING_HEADER: LCAdvancedBackgroundDylib/GuestBridge.h
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Vendor/ImmortalizerJailed/**"
+          - "$(DERIVED_FILE_DIR)"
         PRODUCT_BUNDLE_IDENTIFIER: com.john.lcadvancedbackground.dylib
         PRODUCT_NAME: LCAdvancedBackground
         PRODUCT_MODULE_NAME: LCAdvancedBackgroundDylib

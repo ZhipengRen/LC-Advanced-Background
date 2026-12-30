@@ -1,12 +1,4 @@
-// Entry point for the LCEdgeDock dylib.
-//
-// LiveContainer loads global tweaks into every guest app, and — with
-// the developer-mode "inject into LiveContainer itself"
-// (LCLoadTweaksToSelf) toggle on — into the LiveContainer host
-// process. Only the host instance does anything (auto-collapse the
-// official multitask dock); guest instances return immediately.
-// Keep this constructor trivial: no file IO, nothing that can crash
-// a guest app at load time.
+// Swift routes startup to the host UI or guest services on the main queue.
 
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
@@ -26,4 +18,23 @@ const char *LCEdgeDockSelfPath(void) {
         return info.dli_fname;
     }
     return NULL;
+}
+
+// LCUtils is provided by LiveContainer, not linked into the add-on.
+@protocol LCABHostSigner
++ (NSProgress *)signFilesWithURLs:(NSArray<NSURL *> *)files
+               completionHandler:(void (^)(BOOL success, NSError *error))completion;
+@end
+
+void LCABSignUpdate(NSURL *file, void (^completion)(BOOL)) {
+    Class host = NSClassFromString(@"LCUtils");
+    if (![host respondsToSelector:@selector(signFilesWithURLs:completionHandler:)]) {
+        completion(NO);
+        return;
+    }
+    [(Class<LCABHostSigner>)host signFilesWithURLs:@[file] completionHandler:^(BOOL success, NSError *error) {
+        // Some LC builds also export the same signature check used by Add-ons.
+        bool (*check)(const char *) = dlsym(RTLD_DEFAULT, "checkCodeSignature");
+        completion(success && !error && (!check || check(file.fileSystemRepresentation)));
+    }];
 }
