@@ -29,9 +29,7 @@ private func lcEdgeDockSelfPath() -> UnsafePointer<CChar>?
 
 /// Copy this dylib next to UIAddOns into Tweaks/global (and
 /// the app-group equivalent for shared apps) so guest
-/// processes load it for thumbnail capture. Guests never
-/// load UIAddOns; without the mirror, capture code silently
-/// never runs and card thumbnails stay stale.
+/// processes load keep-alive controls and diagnostics.
 private func mirrorToGlobalTweaks(selfPath: String) {
     guard !selfPath.isEmpty else {
         // CardSwitcher.mirrorStatus = "mirror nopath"
@@ -44,7 +42,7 @@ private func mirrorToGlobalTweaks(selfPath: String) {
             selfPath.replacingOccurrences(
                 of: "/UIAddOns/", with: "/global/")))
     }
-    if let group = ThumbnailStore.appGroupPath() {
+    if let group = LCSharedPaths.appGroupPath() {
         destinations.append(group.appendingPathComponent(
             "LiveContainer/Tweaks/global/"
                 + source.lastPathComponent))
@@ -104,7 +102,6 @@ public func lcEdgeDockStart() {
                 LCStartImmortalizer()
                 KeepAliveControls.listenInGuest(home: home)
             }
-            ThumbnailCapture.shared.start()
         } else if selfPath.contains("/Tweaks/global/") {
             // Mirrored copy loaded into the host as a global
             // tweak: stay inert. The UIAddOns copy is the host
@@ -143,6 +140,7 @@ final class RunningApps {
 
     func register(name: String, uuid: String, view: UIView?) {
         entries.removeAll { $0.uuid == uuid }
+        CardSwitcher.shared.blockGuestInput(view)
         entries.append(RunningAppEntry(name: name, uuid: uuid, view: view))
     }
 
@@ -453,8 +451,6 @@ enum CloseHook {
                 NSSelectorFromString("removeRunningApp:"),
                 with: uuid)
             c.view.removeFromSuperview()
-            ThumbnailStore.delete(uuid: uuid)
-            SwitcherCardView.snapshots[uuid] = nil
         }
         method_setImplementation(
             m, imp_implementationWithBlock(block))

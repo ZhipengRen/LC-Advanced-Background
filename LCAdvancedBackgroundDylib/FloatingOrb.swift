@@ -345,19 +345,8 @@ final class FloatingOrb: NSObject {
             return
         }
         guard let manager else { return }
-        // Press feedback: quick squash, then open.
-        if let window {
-            UIView.animate(withDuration: 0.08, animations: {
-                window.transform = CGAffineTransform(
-                    scaleX: 0.92, y: 0.92)
-            }, completion: { _ in
-                window.transform = .identity
-                window.isHidden = true
-                CardSwitcher.shared.show(manager: manager)
-            })
-        } else {
-            CardSwitcher.shared.show(manager: manager)
-        }
+        window?.isHidden = true
+        CardSwitcher.shared.show(manager: manager)
     }
 
     @objc private func panned(_ gesture: UIPanGestureRecognizer) {

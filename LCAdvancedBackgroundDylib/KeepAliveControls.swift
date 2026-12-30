@@ -79,9 +79,9 @@ final class KeepAliveControls: UIStackView {
     private static var changeToken: Int32 = 0
 
     static var store: KeepAlivePreference? {
-        let base = ThumbnailStore.appGroupPath()?.appendingPathComponent(
+        let base = LCSharedPaths.appGroupPath()?.appendingPathComponent(
             "LiveContainer/LCAdvancedBackground", isDirectory: true)
-            ?? ThumbnailStore.directory()?.deletingLastPathComponent()
+            ?? LCSharedPaths.directory()
         return base.map { KeepAlivePreference(directory: $0) }
     }
 

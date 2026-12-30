@@ -38,3 +38,33 @@ void LCABSignUpdate(NSURL *file, void (^completion)(BOOL)) {
         completion(success && !error && (!check || check(file.fileSystemRepresentation)));
     }];
 }
+
+#import <QuartzCore/QuartzCore.h>
+
+// CAPortalLayer is private. Require a non-destructive mirror and leave the
+// source hierarchy untouched on systems that do not support it.
+CALayer *LCABScenePortal(CALayer *source) {
+    Class cls = NSClassFromString(@"CAPortalLayer");
+    if (![cls isSubclassOfClass:CALayer.class] ||
+        ![cls instancesRespondToSelector:NSSelectorFromString(@"setSourceLayer:")] ||
+        ![cls instancesRespondToSelector:NSSelectorFromString(@"setHidesSourceLayer:")]) {
+        return nil;
+    }
+    CALayer *portal = [cls layer];
+    // UIKit interaction flags alone do not exclude a hosted remote
+    // context from Core Animation hit testing. Never mirror an interactive
+    // scene if the compositor cannot make the portal display-only.
+    if (![portal respondsToSelector:NSSelectorFromString(@"setAllowsHitTesting:")]) {
+        return nil;
+    }
+    [portal setValue:@NO forKey:@"allowsHitTesting"];
+    [portal setValue:@NO forKey:@"hidesSourceLayer"];
+    if ([portal respondsToSelector:NSSelectorFromString(@"setMatchesTransform:")]) {
+        [portal setValue:@NO forKey:@"matchesTransform"];
+    }
+    if ([portal respondsToSelector:NSSelectorFromString(@"setMatchesPosition:")]) {
+        [portal setValue:@NO forKey:@"matchesPosition"];
+    }
+    [portal setValue:source forKey:@"sourceLayer"];
+    return portal;
+}

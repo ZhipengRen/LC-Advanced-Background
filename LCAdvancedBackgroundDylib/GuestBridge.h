@@ -9,3 +9,4 @@ void LCApplyImmortalizerConfig(bool enabled, int mode, bool suppress);
 #import "../Vendor/ImmortalizerJailed/Support/IMUpdateChecker.h"
 #import "../Vendor/ImmortalizerJailed/Support/IMVersion.h"
 void LCABSignUpdate(NSURL * _Nonnull file, void (^ _Nonnull completion)(BOOL));
+CALayer * _Nullable LCABScenePortal(CALayer * _Nonnull source);

@@ -1,20 +1,19 @@
-## LC高级后台 v0.9.8
+## LC高级后台 v0.9.9
 
-- 移除实验性的屏幕底边上划手势，修复上划时误开多任务卡片的问题。点边缘细条仍可打开多任务，上划卡片仍可关闭应用。
-- 发现新版本时显示更新说明，可选择「下载并替换」或「取消」。自动签名失败仍会保留新版，请手动 Sign 成功后再重启。
-- 应用状态、权限和诊断语言直接显示在多任务设置下方。点击「诊断」进入原版分组详情页，支持运行检查、复制、分享和清空日志。
-- 多任务设置并入 ImmortalizerJailed 面板。长按细条即可选择形状、调整尺寸和开关小窗按钮取色。
-- 内置 ImmortalizerJailed 4.0.0。长按多任务细条可统一设置所有多任务应用的保活开关、模式（含画中画和定位）及生命周期抑制。权限、诊断和语言仍按应用处理。GitHub 和更新检查固定显示在设置底部，手动和自动检查均查询本仓库的最新正式版。
-- 在 Add-ons 导入并签名后，重启 LiveContainer 和多任务应用。请先移除单独注入的 ImmortalizerJailed，避免重复加载。
-- 音频和画中画需要应用声明后台音频模式。插件不会改写 Info.plist。若应用退出时无法保存状态，请关闭生命周期抑制。
+- 点击边缘细条直接打开多任务。卡片通过 iOS 私有接口显示实时画面，省去等待截图和替换缓存图片的过程。接口或应用场景不可用时显示图标和名称。
+- 支持在整个多任务界面左右滑动。点按重叠卡片时进入最上层应用，预览期间拦截触摸，避免误操作小窗内的内容。
+- 横滑时相邻卡片先分开再交换前后顺序。点按进入应用时，卡片在原位放大，减少左上角画面错位。
+- 在卡片界面返回桌面或切换到其他应用时，自动收起任务窗口并关闭预览。再次打开 LiveContainer 直接回到主界面，避免恢复时出现黑色卡片。插件不会主动结束这些应用。
 
-## What's new in v0.9.8
+升级后请重启 LiveContainer 和多任务应用。若自动签名失败，请先在 Add-ons（模块）中手动 Sign。
 
-- Removed the experimental bottom-edge gesture that could open the switcher unintentionally. Tap the edge strip to open the switcher and swipe up on a card to close the app.
-- Review release notes before choosing Download and replace or Cancel. If automatic signing fails, the verified new file stays installed. Sign it manually before restarting.
-- App status, permissions and preferences appear below Multitasking. Diagnostics opens the original grouped report.
-- Strip presets, sliders and window button tint now share the ImmortalizerJailed sheet.
-- Multitask guests include ImmortalizerJailed 4.0.0. Long-press the strip to set the global switch, mode (including PiP and location) and lifecycle suppression. Permissions, diagnostics and language remain app-specific. GitHub and update controls are always visible in the host settings. Manual and automatic checks use the latest stable release of this repository.
-- Remove any separately injected copy, sign the add-on and relaunch LiveContainer and guests. Audio and PiP require the audio background mode. Disable lifecycle suppression if an app fails to save state.
+## What's new in v0.9.9
 
-感谢 / Thanks to [LiveContainer](https://github.com/LiveContainer/LiveContainer) and [ImmortalizerJailed](https://github.com/sergealagon/ImmortalizerJailed) © 2025 Serge Alagon · GPL v3 or later · [修改说明 / Integration notes](https://github.com/ZhipengRen/LC-Advanced-Background/blob/v0.9.8/Vendor/ImmortalizerJailed/NOTICE.md)
+- Tapping the edge strip opens the switcher without waiting for screenshots. Cards mirror live app layers through a private iOS API and fall back to the app icon and name when the API or scene is unavailable.
+- Swipe anywhere in the switcher. Tapping overlapping cards selects the topmost app. The switcher intercepts touches to prevent accidental input in floating windows.
+- Cards ease apart before changing their stacking order. Opening an app expands its card in place to reduce clipping in the upper-left corner.
+- Leaving LiveContainer while the switcher is open minimizes task windows and dismisses the preview. Returning shows the LiveContainer home screen to avoid black cards. The plugin does not terminate the apps.
+
+Relaunch LiveContainer and its guests after updating. If automatic signing fails, tap Sign in Add-ons (Modules) first.
+
+感谢 / Thanks to [LiveContainer](https://github.com/LiveContainer/LiveContainer) and [ImmortalizerJailed](https://github.com/sergealagon/ImmortalizerJailed) © 2025 Serge Alagon · GPL v3 or later · [修改说明 / Integration notes](https://github.com/ZhipengRen/LC-Advanced-Background/blob/v0.9.9/Vendor/ImmortalizerJailed/NOTICE.md)
