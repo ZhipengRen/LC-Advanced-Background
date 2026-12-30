@@ -1,33 +1,17 @@
-## 更新内容
+## LC高级后台 v0.9.7
 
-自 v0.8.5 以来的全部更新：
-
-- **卡片截图高清化**：插件自动同步到客体加载位置，应用被打开过一次后卡片即为高清截图，不再模糊；离开前台时自动刷新截图。
-- **切换器动画**：打开时当前全屏应用缩小进卡片、其余卡片错峰进入；点卡片放大回全屏；打开即是中间大、两侧小的聚焦形态，不再先等大再变化。
-- **下拉锁定卡片**：卡片下拉可锁定，清理全部时保留被锁定的应用，锁图标有弹出反馈。
-- **小窗避让**：新小窗按对角阶梯自动避开已有小窗，不再完全重叠。
-- **最小化暂停**：最小化的视频应用自动暂停播放（后台播放/PiP 除外）。
-- **小窗顶栏即时出现**：缩成小窗的瞬间补齐顶栏，不再延迟滑入；多个小窗时同样即时。
-- **小窗不再刷新**：卡片切换到全屏应用后，小窗内容不再从底部刷新一遍。
-- **放大动画与边缘吸附**：长按卡片小窗放大回全屏带平滑动画；拖动小窗到屏幕边缘松手自动吸附贴边。
-- **启动兼容检查**：LiveContainer 内部接口变化时插件自动停用并记录日志，不再可能因找不到内部名称而崩溃。
-- 设置面板底部仅显示版本号，诊断日志已注释关闭。
+- 打开多任务时，缩小动画和卡片共用同一张预览图，避免旧页面闪过后再刷新。若截图超时，本次沿用缓存。
+- 从 LiveContainer 桌面重新打开已运行的全屏应用后，再次打开多任务时，该应用排在首位。
+- 点击卡片外的空白处即可收起所有任务窗口，返回 LiveContainer 主界面。应用仍保留在任务列表中。
+- 底部仅保留居中的红色「清理」按钮。确认后只关闭未锁定的应用，未保存的内容可能会丢失。
 
 安装：推荐最新版 LiveContainer，将 dylib 放进 `Tweaks/UIAddOns` 文件夹并 Sign，不要开「注入到 LiveContainer 自身」开关；旧版稳定版（3.8.0 等，已被官方标记为过时）仍用模块根目录 + 注入开关。更新后重启一次 LiveContainer 即可，客体截图会自动同步，无需手动复制第二份。
 
-## What's New
+## What's new in v0.9.7
 
-Everything since v0.8.5:
-
-- **Sharp card thumbnails**: the plugin mirrors itself where guests load it, so cards become high-resolution after an app has been opened once; thumbnails refresh automatically when an app leaves the foreground.
-- **Switcher animations**: the front full-screen app shrinks into its card while other cards stagger in; tapping a card grows it back to full screen; the switcher opens already in the focused center-large form.
-- **Pull-down card lock**: pull a card down to lock it; clear-all keeps locked apps, with a lock-icon pop as feedback.
-- **Window avoidance**: new floating windows cascade diagonally instead of stacking exactly on existing ones.
-- **Minimize pause**: minimized video apps pause automatically (except background-play/PiP).
-- **Instant window bars**: bars appear the moment an app shrinks to a window, with no delayed slide-in, even with several windows open.
-- **No floating refresh**: floating window content no longer refreshes bottom-up after switching to a full-screen app.
-- **Maximize animation and edge snap**: smooth animation when long-pressing a windowed card back to full screen; drag a floating window near a screen edge and release to snap it against the edge.
-- **Startup compatibility check**: if LiveContainer's internal interfaces change, the plugin disables itself and logs instead of risking a crash.
-- Settings panel footer shows only the version; diagnostic logging is commented out.
+- The opening animation and task card now share one preview to prevent a flash of stale content. If capture times out, the switcher keeps the cached preview for that session.
+- Reopening a running full-screen app from LiveContainer moves it to the first card the next time you open the switcher.
+- Tap outside the cards to minimize all windows and return to LiveContainer. Tasks remain in the switcher.
+- The bottom bar now has a single centered red Clear button. After confirmation, it closes unlocked apps only. Unsaved changes in those apps may be lost.
 
 Install: latest LiveContainer recommended — place the dylib in `Tweaks/UIAddOns` and Sign it, without the "Inject into LiveContainer itself" toggle; older stable builds (3.8.0 etc., marked outdated upstream) still use the Modules root plus the inject toggle. Restart LiveContainer once after updating — guest capture syncs automatically, no second copy to maintain.
